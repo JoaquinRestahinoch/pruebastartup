@@ -12,7 +12,7 @@ import {
   SparklesIcon,
 } from "lucide-react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
+// All fetches go through Next.js API proxy routes
 
 type GenerationState = "idle" | "generating" | "success" | "error";
 
@@ -63,7 +63,7 @@ export default function GeneratePage() {
     try {
       const payload = { ...parsed.value, n: 5 };
 
-      const res = await fetch(`${API_BASE}/generate-pack`, {
+      const res = await fetch("/api/generate-pack", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -331,7 +331,7 @@ export default function GeneratePage() {
                 <a href="/presets" className="text-sm font-semibold text-slate-300 hover:text-white">
                   ← Back to config
                 </a>
-                <span className="text-xs text-slate-500">API: {API_BASE}</span>
+                <span className="text-xs text-slate-500">PhotoAI</span>
               </div>
             </div>
           </section>

@@ -18,9 +18,7 @@ import {
   LoaderIcon,
 } from "lucide-react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
-
-type UploadState = "idle" | "dragging" | "uploading" | "success" | "error";
+type UploadState = "idle" | "dragging" | "selected" | "uploading" | "success" | "error";
 
 const tips = [
   { icon: CameraIcon, title: "Use high-quality images", description: "Clear, well-lit photos work best for AI processing" },
@@ -29,14 +27,14 @@ const tips = [
   { icon: EraserIcon, title: "Simple backgrounds", description: "Plain or white backgrounds give the best results" },
 ];
 
-async function uploadProductReal(
+async function uploadProductViaProxy(
   file: File,
   file2: File | null,
   productType: string,
   aesthetic: string
 ): Promise<{ ok: boolean; product_id?: string; detail?: string; has_secondary?: boolean }> {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 20000);
+  const timeout = setTimeout(() => controller.abort(), 60000);
 
   try {
     const formData = new FormData();
@@ -45,7 +43,7 @@ async function uploadProductReal(
     formData.append("product_type", (productType || "").trim());
     formData.append("aesthetic", (aesthetic || "minimalista").trim());
 
-    const res = await fetch(`${API_BASE}/upload-product`, {
+    const res = await fetch("/api/upload-product", {
       method: "POST",
       body: formData,
       signal: controller.signal,
@@ -57,11 +55,11 @@ async function uploadProductReal(
       data = await res.json().catch(() => ({}));
     } else {
       const txt = await res.text().catch(() => "");
-      data = { detail: txt || "Non-JSON response" };
+      data = { detail: txt || "Respuesta inesperada del servidor" };
     }
 
     if (!res.ok) {
-      return { ok: false, detail: data?.detail || `Upload failed (${res.status})` };
+      return { ok: false, detail: data?.detail || `Error en el upload (${res.status})` };
     }
 
     return {
@@ -71,13 +69,11 @@ async function uploadProductReal(
     };
   } catch (e: any) {
     if (e?.name === "AbortError") {
-      return { ok: false, detail: "Timeout: el backend tardó demasiado (20s). ¿Está corriendo uvicorn?" };
+      return { ok: false, detail: "Timeout: el servidor tardo demasiado (60s)." };
     }
     return {
       ok: false,
-      detail:
-        e?.message ||
-        "Network/CORS error: no se pudo conectar al backend (revisá que esté en 127.0.0.1:8000 y CORS habilitado).",
+      detail: "Error de red al subir la imagen. Revisa tu conexion e intenta de nuevo.",
     };
   } finally {
     clearTimeout(timeout);
@@ -105,72 +101,70 @@ export default function UploadPage() {
   const currentStep = 1;
   const totalSteps = 3;
 
-  const handleFileSelect = useCallback(
-    async (selectedFile: File) => {
-      if (!selectedFile.type.startsWith("image/")) {
-        setErrorMessage("Please upload an image file (JPG, PNG, WebP)");
-        setUploadState("error");
-        return;
-      }
+  // Only selects the file and creates a preview -- does NOT upload yet
+  const handleFileSelect = useCallback((selectedFile: File) => {
+    if (!selectedFile.type.startsWith("image/")) {
+      setErrorMessage("Subi una imagen (JPG, PNG, WebP)");
+      setUploadState("error");
+      return;
+    }
 
-      if (selectedFile.size > 10 * 1024 * 1024) {
-        setErrorMessage("File size must be less than 10MB");
-        setUploadState("error");
-        return;
-      }
+    if (selectedFile.size > 10 * 1024 * 1024) {
+      setErrorMessage("El archivo debe pesar menos de 10 MB");
+      setUploadState("error");
+      return;
+    }
 
-      setFile(selectedFile);
-      setProductId(null);
+    setFile(selectedFile);
+    setProductId(null);
+    setErrorMessage(null);
+    setUploadState("selected");
+
+    const reader = new FileReader();
+    reader.onload = (e) => setPreview(e.target?.result as string);
+    reader.readAsDataURL(selectedFile);
+  }, []);
+
+  const handleSecondFileSelect = useCallback((selectedFile: File) => {
+    if (!selectedFile.type.startsWith("image/")) return;
+    if (selectedFile.size > 10 * 1024 * 1024) return;
+
+    setFile2(selectedFile);
+
+    const reader = new FileReader();
+    reader.onload = (e) => setPreview2(e.target?.result as string);
+    reader.readAsDataURL(selectedFile);
+  }, []);
+
+  // Upload is triggered explicitly by the user clicking "Upload & Continue"
+  const handleUploadAndContinue = useCallback(async () => {
+    if (!file) return;
+
+    setUploadState("uploading");
+    setErrorMessage(null);
+
+    const result = await uploadProductViaProxy(file, file2, productType, aesthetic);
+
+    if (result.ok && result.product_id) {
+      setUploadState("success");
+      setProductId(result.product_id);
+      localStorage.setItem("product_id", result.product_id);
+      // Navigate after a brief moment so the user sees the success state
+      setTimeout(() => {
+        window.location.href = "/presets";
+      }, 600);
+    } else {
+      setUploadState("error");
+      setErrorMessage(result.detail || "No se pudo subir la imagen. Intenta de nuevo.");
+    }
+  }, [file, file2, productType, aesthetic]);
+
+  const handleRetry = useCallback(() => {
+    if (file) {
       setErrorMessage(null);
-      setUploadState("uploading");
-
-      const reader = new FileReader();
-      reader.onload = (e) => setPreview(e.target?.result as string);
-      reader.readAsDataURL(selectedFile);
-
-      const result = await uploadProductReal(selectedFile, file2, productType, aesthetic);
-
-      if (result.ok && result.product_id) {
-        setUploadState("success");
-        setProductId(result.product_id);
-        localStorage.setItem("product_id", result.product_id);
-      } else {
-        setUploadState("error");
-        setErrorMessage(result.detail || "Failed to upload image. Please try again.");
-      }
-    },
-    [file2, productType, aesthetic]
-  );
-
-  const handleSecondFileSelect = useCallback(
-    async (selectedFile: File) => {
-      if (!selectedFile.type.startsWith("image/")) return;
-      if (selectedFile.size > 10 * 1024 * 1024) return;
-
-      setFile2(selectedFile);
-
-      const reader = new FileReader();
-      reader.onload = (e) => setPreview2(e.target?.result as string);
-      reader.readAsDataURL(selectedFile);
-
-      if (file) {
-        setErrorMessage(null);
-        setUploadState("uploading");
-
-        const result = await uploadProductReal(file, selectedFile, productType, aesthetic);
-
-        if (result.ok && result.product_id) {
-          setUploadState("success");
-          setProductId(result.product_id);
-          localStorage.setItem("product_id", result.product_id);
-        } else {
-          setUploadState("error");
-          setErrorMessage(result.detail || "Failed to upload second image. Please try again.");
-        }
-      }
-    },
-    [file, productType, aesthetic]
-  );
+      setUploadState("selected");
+    }
+  }, [file]);
 
   const handleRemove = useCallback(() => {
     setFile(null);
@@ -251,13 +245,18 @@ export default function UploadPage() {
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   };
 
+  const hasFile = !!file;
+  const isUploading = uploadState === "uploading";
+  const isSuccess = uploadState === "success";
+  const isSelected = uploadState === "selected";
+  const canUpload = hasFile && (isSelected || uploadState === "error");
+
   return (
     <main className="min-h-screen bg-slate-950 text-white">
       <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6 lg:px-8">
         <header className="mb-10 text-center">
           <h1 className="text-3xl font-semibold tracking-tight text-white">Upload your product</h1>
-          <p className="mt-2 text-slate-400">Add 1–2 photos of your product (2nd is optional) to generate a consistent 5-pack.</p>
-          <p className="mt-2 text-xs text-slate-500">API_BASE: {API_BASE}</p>
+          <p className="mt-2 text-slate-400">Add 1-2 photos of your product (2nd is optional) to generate a consistent 5-pack.</p>
         </header>
 
         <div className="grid gap-6 lg:grid-cols-5">
@@ -283,20 +282,29 @@ export default function UploadPage() {
                     <div className="relative h-full w-full">
                       <img src={preview} alt="Product preview" className="h-full w-full object-contain bg-black/30 p-4" />
 
-                      {uploadState === "uploading" && (
+                      {isUploading && (
                         <div className="absolute inset-0 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm">
                           <div className="flex flex-col items-center gap-3">
                             <LoaderIcon className="size-8 animate-spin text-white" />
-                            <span className="text-sm font-medium text-slate-200">Uploading...</span>
+                            <span className="text-sm font-medium text-slate-200">Subiendo al servidor...</span>
                           </div>
                         </div>
                       )}
 
-                      {uploadState === "success" && (
+                      {isSuccess && (
                         <div className="absolute right-4 top-4">
                           <div className="flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-emerald-300">
                             <CheckCircle2Icon className="size-4" />
-                            <span className="text-sm font-medium">Ready</span>
+                            <span className="text-sm font-medium">Listo</span>
+                          </div>
+                        </div>
+                      )}
+
+                      {isSelected && (
+                        <div className="absolute right-4 top-4">
+                          <div className="flex items-center gap-2 rounded-full border border-sky-500/30 bg-sky-500/10 px-3 py-1.5 text-sky-300">
+                            <ImageIcon className="size-4" />
+                            <span className="text-sm font-medium">Foto lista</span>
                           </div>
                         </div>
                       )}
@@ -305,7 +313,7 @@ export default function UploadPage() {
                     <div
                       className={`flex h-full flex-col items-center justify-center gap-4 border-2 border-dashed rounded-xl m-6 transition-colors ${
                         uploadState === "dragging" ? "border-sky-400 bg-sky-500/10" : "border-white/15 bg-black/10"
-                      } ${uploadState === "error" ? "border-red-400/60" : ""}`}
+                      } ${uploadState === "error" && !preview ? "border-red-400/60" : ""}`}
                     >
                       <div
                         className={`rounded-full p-4 ring-1 ring-white/10 ${
@@ -331,17 +339,17 @@ export default function UploadPage() {
                 <div className="grid gap-4">
                   <div>
                     <label className="block text-sm font-semibold text-white">Tipo de producto (opcional)</label>
-                    <p className="mt-1 text-xs text-slate-400">Ej: “botella de vidrio”, “zapatillas deportivas”, “remera oversize”.</p>
+                    <p className="mt-1 text-xs text-slate-400">{"Ej: \"botella de vidrio\", \"zapatillas deportivas\", \"remera oversize\"."}</p>
                     <input
                       value={productType}
                       onChange={(e) => setProductType(e.target.value)}
-                      placeholder='Ej: “zapatillas deportivas”'
+                      placeholder='Ej: "zapatillas deportivas"'
                       className="mt-3 w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-white/20"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-sm font-semibold text-white">Preferencia estética</label>
+                    <label className="block text-sm font-semibold text-white">Preferencia estetica</label>
                     <p className="mt-1 text-xs text-slate-400">Default: minimalista.</p>
                     <select
                       value={aesthetic}
@@ -359,7 +367,7 @@ export default function UploadPage() {
                   {/* Optional 2nd image */}
                   <div className="rounded-xl border border-white/10 bg-black/10 p-4">
                     <div className="text-sm font-semibold text-white">2da foto (opcional)</div>
-                    <div className="mt-1 text-xs text-slate-400">Útil para ropa (frente/espalda), botellas (etiqueta), zapatillas (suela), etc.</div>
+                    <div className="mt-1 text-xs text-slate-400">{"Util para ropa (frente/espalda), botellas (etiqueta), zapatillas (suela), etc."}</div>
 
                     <div className="mt-3 flex items-center gap-3">
                       <input ref={inputRef2} type="file" accept="image/*" onChange={handleInputChange2} className="hidden" />
@@ -390,13 +398,25 @@ export default function UploadPage() {
               </div>
 
               {uploadState === "error" && errorMessage && (
-                <div className="mx-6 mb-6 flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-red-200">
-                  <AlertCircleIcon className="size-4 shrink-0" />
-                  <span className="text-sm">{errorMessage}</span>
+                <div className="mx-6 mb-6">
+                  <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-red-200">
+                    <AlertCircleIcon className="size-4 shrink-0" />
+                    <span className="text-sm">{errorMessage}</span>
+                  </div>
+                  {file && (
+                    <button
+                      type="button"
+                      onClick={handleRetry}
+                      className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/10"
+                    >
+                      Reintentar
+                    </button>
+                  )}
                 </div>
               )}
 
-              {file && uploadState !== "error" && (
+              {/* Action bar when file is selected */}
+              {hasFile && uploadState !== "error" && (
                 <div className="border-t border-white/10 p-6">
                   <div className="flex items-center justify-between gap-4">
                     <div className="flex items-center gap-3 min-w-0">
@@ -409,7 +429,7 @@ export default function UploadPage() {
 
                         {productId && (
                           <p className="mt-1 text-[11px] text-slate-400 truncate">
-                            product_id: <span className="font-mono text-slate-200">{productId}</span>
+                            {"product_id: "}<span className="font-mono text-slate-200">{productId}</span>
                           </p>
                         )}
                       </div>
@@ -419,27 +439,48 @@ export default function UploadPage() {
                       <button
                         type="button"
                         onClick={handleRemove}
-                        className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium text-slate-300 transition-colors hover:bg-white/5 hover:text-red-200"
+                        disabled={isUploading}
+                        className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm font-medium text-slate-300 transition-colors hover:bg-white/5 hover:text-red-200 disabled:opacity-50"
                       >
                         <XIcon className="size-4" />
                         <span>Remove</span>
                       </button>
 
-                      <button
-                        type="button"
-                        onClick={handleContinue}
-                        disabled={uploadState !== "success" || !productId}
-                        className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Continue
-                        <ArrowRightIcon className="size-4" />
-                      </button>
+                      {isSuccess ? (
+                        <button
+                          type="button"
+                          onClick={handleContinue}
+                          className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-white/90"
+                        >
+                          Continue
+                          <ArrowRightIcon className="size-4" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleUploadAndContinue}
+                          disabled={!canUpload || isUploading}
+                          className="inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {isUploading ? (
+                            <>
+                              <LoaderIcon className="size-4 animate-spin" />
+                              Subiendo...
+                            </>
+                          ) : (
+                            <>
+                              <UploadCloudIcon className="size-4" />
+                              Upload & Continue
+                            </>
+                          )}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
               )}
 
-              {!file && uploadState !== "error" && (
+              {!hasFile && uploadState !== "error" && (
                 <div className="border-t border-white/10 p-6">
                   <button
                     type="button"

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
+// Uses the Next.js API proxy to avoid CORS / "failed to fetch" issues
 
 export default function UploadPage() {
   const [file, setFile] = useState<File | null>(null);
@@ -19,7 +19,7 @@ export default function UploadPage() {
       const formData = new FormData();
       formData.append("file", file);
 
-      const res = await fetch(`${API_BASE}/upload-product`, {
+      const res = await fetch("/api/upload-product", {
         method: "POST",
         body: formData,
       });
@@ -52,7 +52,6 @@ export default function UploadPage() {
           onChange={(e) => {
   const f = e.target.files?.[0] ?? null;
   setFile(f);
-  alert(f ? `Archivo: ${f.name}` : "No agarró archivo");
 }}
 
           className="w-full mb-4 text-sm"
