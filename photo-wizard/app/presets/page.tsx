@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://127.0.0.1:8000";
+// All fetches go through Next.js API proxy routes
 
 type Options = {
   environment_types: string[];
@@ -105,7 +105,7 @@ export default function PresetsPage() {
         }
 
         // 1) options
-        const optRes = await fetch(`${API_BASE}/options`);
+        const optRes = await fetch("/api/options");
         const optData = await optRes.json().catch(() => null);
         if (!optRes.ok) throw new Error(optData?.detail || "No pude cargar options");
         setOptions(optData);
@@ -115,7 +115,7 @@ export default function PresetsPage() {
         const fallbackScene = optData.scenes_by_type?.[fallbackEnv]?.[0] || "white";
 
         // 2) meta: auto desc + prefill + recommended_config
-        const metaRes = await fetch(`${API_BASE}/product-meta/${productId}`);
+        const metaRes = await fetch(`/api/product-meta/${productId}`);
         const metaData = await metaRes.json().catch(() => null);
 
         if (metaRes.ok && metaData?.meta && !didPrefill) {
